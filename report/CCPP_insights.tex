@@ -1,7 +1,7 @@
 \documentclass[11pt,a4paper]{article}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
-\usepackage[margin=2.2cm]{geometry}
+\usepackage[margin=2cm,top=1.6cm,bottom=1.8cm]{geometry}
 \usepackage{graphicx,booktabs,parskip,textcomp,float}
 \usepackage[hidelinks]{hyperref}
 \title{What we learned from predicting\\ combined cycle power plant output}
@@ -30,6 +30,36 @@ duplicate rows, leaving 9,527.
 \includegraphics[width=\textwidth]{figures/inputs.png}
 \caption{Distribution of output, and output against each input.}
 \end{figure}
+
+\subsection*{Checks before modelling}
+\begin{itemize}
+\item No value is missing, zero or negative. 55 rows show humidity just above 100\% (at most 100.16\%); we read this as sensor noise and kept them.
+\item The duplicates were removed so that the same hour could not sit in both training and test.
+\item Temperature and vacuum move together ($r=0.84$). Pressure ($r=0.52$ with output) and humidity ($r=0.39$) are much weaker signals.
+\end{itemize}
+
+\section{How we tested}
+We fixed the targets before seeing any result: an average error of at most 5~MW
+counts as useful, and one model is worth preferring only if it is better by at
+least 1~MW. The data was split at random into 7,621 training hours and 1,906
+test hours. Models were compared by 5-fold cross-validation on the training
+hours only, and the test hours were kept aside until a model had been chosen.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lccc}
+\toprule
+5-fold cross-validation & MAE (MW) & RMSE (MW) & $R^2$ \\
+\midrule
+Always predict the mean & $14.77\pm0.09$ & $17.01\pm0.10$ & $-0.001\pm0.001$ \\
+Linear regression & $3.63\pm0.07$ & $4.55\pm0.12$ & $0.928\pm0.003$ \\
+Ridge regression & $3.63\pm0.07$ & $4.55\pm0.12$ & $0.928\pm0.003$ \\
+Neural network (MLP) & $3.02\pm0.06$ & $3.96\pm0.07$ & $0.946\pm0.002$ \\
+\textbf{Random forest} & $\mathbf{2.45\pm0.06}$ & $\mathbf{3.41\pm0.13}$ & $\mathbf{0.960\pm0.003}$ \\
+\bottomrule
+\end{tabular}
+\caption{Mean and standard deviation over the five folds.}
+\end{table}
 
 \section{Insights}
 
@@ -64,10 +94,44 @@ for 90\% of hours, against 74\% for linear regression. The gain is largest above
 Ridge changes nothing: with four inputs and thousands of rows there is little
 overfitting for its penalty to remove.
 
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+Temperature & Test hours & Forest MAE & Linear MAE \\
+\midrule
+10~\textdegree C or below & 231 & 2.66 & 4.01 \\
+10 to 20~\textdegree C & 708 & 2.34 & 3.34 \\
+20 to 30~\textdegree C & 813 & 2.45 & 3.54 \\
+Above 30~\textdegree C & 154 & 2.15 & 4.76 \\
+\bottomrule
+\end{tabular}
+\caption{Error by temperature band, in MW.}
+\end{table}
+
+The forest is even across temperatures. Linear regression is weakest above
+30~\textdegree C, where it predicts 2.90~MW too low on average: a straight line
+cannot follow the curve. The forest's training error is 0.87~MW against 2.41~MW
+on test, a tight fit that is normal for a forest; cross-validation
+(2.45~MW) shows the test figure is realistic.
+
 \subsection{A more complex model did not help}
 The neural network was 0.53~MW worse than the forest (95\% interval 0.45 to
 0.60). This held across five random seeds. The network was not tuned, so this is
 a statement about this design, not about neural networks in general.
+
+The network has two hidden layers (64 and 32 units) and stops training when its
+error on 1,525 held-back hours stops improving, here at epoch 177, keeping the
+weights from epoch 157. Training and validation error stayed close (3.64 and
+3.74~MW), so it was not memorising. A forest given only the same reduced training
+rows scored 2.49~MW, so the forest's lead does not come from having more data.
+The network did beat linear regression (2.94 against 3.62~MW).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{figures/training.png}
+\caption{Neural network training and validation error.}
+\end{figure}
 
 \subsection{The result is stable}
 Cross-validation gave $2.45\pm0.06$~MW and ten repeated random splits gave
@@ -106,6 +170,27 @@ them the weather readings were ordinary, and similar hours in the training data
 produced much more. Something outside these four inputs may be involved, such as
 a fault, an outage, a sensor error or an unmeasured variable. The data cannot
 tell us which.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{rrrr}
+\toprule
+Temperature (\textdegree C) & Actual (MW) & Predicted (MW) & Error (MW) \\
+\midrule
+6.22 & 443.73 & 485.41 & 41.68 \\
+11.41 & 449.50 & 476.69 & 27.19 \\
+15.61 & 439.21 & 463.53 & 24.32 \\
+13.78 & 445.98 & 468.40 & 22.42 \\
+18.60 & 430.38 & 452.05 & 21.67 \\
+8.07 & 467.56 & 483.65 & 16.09 \\
+\bottomrule
+\end{tabular}
+\caption{The six largest forest errors.}
+\end{table}
+
+We also checked the humidity rows we kept. The eight that fell in the test set had
+a smaller error (1.41~MW) than the rest (2.42~MW). Eight rows cannot prove they
+are harmless, but they give no reason to drop them.
 
 \subsection{How the data is split matters enormously}
 The original file holds five shuffled copies of the same rows. Stacking them and
