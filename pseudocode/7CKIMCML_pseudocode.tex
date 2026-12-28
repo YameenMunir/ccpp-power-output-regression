@@ -1,0 +1,181 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1.6cm]{geometry}
+\usepackage{amsmath}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
+
+\algrenewcommand\algorithmicrequire{\textbf{Input:}}
+\algrenewcommand\algorithmicensure{\textbf{Output:}}
+\algrenewcommand\algorithmiccomment[1]{\hfill$\triangleright$ #1}
+\newcommand{\Step}[1]{\Statex\vspace{2pt}\hspace{-\algorithmicindent}\textbf{#1}}
+\makeatletter
+\newcommand{\Reason}[1]{\Statex\hskip\ALG@thistlm{\footnotesize$\triangleright$ \textit{Reason: #1}}}
+\makeatother
+\newcommand{\Stop}{\State \textbf{stop}}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+
+\begin{document}
+
+\begin{center}
+  {\large\bfseries 7CKIMCML Machine Learning Summative Assessment}\\
+  MSc Artificial Intelligence For Science\\
+  Syed Afnan Alam \& Yameen Munir
+\end{center}
+
+\textbf{Question:} How well can net hourly electrical power output (PE, MW) be
+predicted from temperature (AT), exhaust vacuum (V), pressure (AP) and relative
+humidity (RH)? Does a random forest beat a linear model, and does a small neural
+network add anything over the forest, including on hours hotter than any it was
+trained on?
+
+\medskip
+\hrule height 0.8pt \vspace{3pt}
+\textbf{Algorithm 1} Predicting CCPP power output
+\vspace{3pt}\hrule \vspace{3pt}
+
+\small
+\begin{algorithmic}[1]
+\Require Combined Cycle Power Plant dataset; inputs AT, V, AP, RH; target PE
+\Ensure Verdicts on accuracy, forest vs linear, and MLP vs forest
+
+\Step{Step 1: Data, load and check [Intro Sections 1--2]}
+\State \textbf{useful} $\gets$ test MAE $\le 5$ MW \Comment{about 1\% of average output, under 7\% of the ${\sim}75$ MW weather swing}
+\State \textbf{worthwhile} $\gets$ 95\% paired-bootstrap interval of the MAE difference excludes 0 \textbf{and} gain $\ge 1$ MW; a newer model that loses adds nothing \Comment{rule added in the summative}
+\Reason{results are judged against rules, not described after the fact}
+\State Fix seed $\gets 42$ for every split, model and resample; record package versions (requirements.txt)
+\Reason{every result is repeatable}
+\If{the 5 Excel sheets hold the same rows reordered}
+  \State use Sheet1 only (ccpp.csv, 9{,}568 rows)
+  \Reason{stacking the sheets puts copies of a row in both train and test}
+\EndIf
+\If{SHA-256 of ccpp.csv $\ne$ stored value \textbf{or} ccpp.csv differs from Sheet1 in any value}
+  \Stop
+\EndIf
+\State Check types, missing values and impossible values ($\le 0$, RH $> 100\%$)
+\If{a value is impossible only by a tiny amount}
+  \State keep the row \Comment{checked in Step 8}
+\EndIf
+\If{there are exact duplicates (41)}
+  \State list them and keep the first copy (9{,}527 rows remain)
+  \Reason{a copy in train and test lets the model remember a test point}
+\EndIf
+
+\Step{Step 2: Explore [Section 3]}
+\State Plot PE and each input against PE; print correlations between inputs
+\Reason{overlapping inputs affect how importance is read}
+
+\Step{Step 3: Features [Section 4]}
+\State Use AT, V, AP, RH as given; no derived features
+\If{a model is scale-sensitive (Ridge, MLP)}
+  \State standardize only the rows it learns from (Ridge inside a pipeline, refitted per fold)
+  \Reason{a scaler fitted on all rows would leak test information}
+\EndIf
+
+\Step{Step 4: Split [Section 5]}
+\State Split at random: TRAIN $\gets$ 80\% (7{,}621), TEST $\gets$ 20\% (1{,}906); lock TEST
+\Reason{no timestamps, so a time-ordered split is impossible; 1{,}906 test rows give a steady score; locking TEST before any fitting or tuning prevents data leakage}
+\State Make every choice below on TRAIN only
+\If{any row is in both sets, by position or by values}
+  \Stop
+\EndIf
+
+\Step{Step 5: Models [Sections 6.1 and 6.2]}
+\State Fix in advance, untuned: baseline (mean of training targets), linear regression, Ridge ($\alpha = 1$, standardized inputs), random forest (200 trees)
+\State MLP (new since the formative): VAL $\gets$ 20\% of TRAIN, FIT $\gets$ the rest
+\If{FIT, VAL or TEST rows overlap}
+  \Stop
+\EndIf
+\State Standardize inputs and target on FIT; convert predictions back to MW
+\State Set layers 64 and 32 ReLU, Adam, learning rate 0.001, batch 64, default L2 penalty, no tuning
+\Reason{the network needs rows to decide when to stop, and they come from TRAIN, so TEST stays locked}
+\State counter $\gets 0$
+\For{epoch $= 1$ to $500$}
+  \State train one pass over FIT; record training and validation RMSE
+  \If{validation RMSE improves by $\ge 0.001$ MW}
+    \State save the weights; counter $\gets 0$
+  \Else
+    \State counter $\gets$ counter $+ 1$
+  \EndIf
+  \If{counter $= 20$}
+    \State \textbf{break}
+  \EndIf
+\EndFor
+\State Keep the best weights; plot the loss curve
+\Reason{stops before the network memorizes the FIT rows}
+\For{seed $= 42$ to $46$}
+  \State retrain on the same rows, changing only the network's seed; look at validation error and stopping epoch only
+\EndFor
+
+\Step{Step 6: Cross-validate on TRAIN only [Section 7]}
+\ForAll{of 5 shuffled folds}
+  \State fit each model on 4 folds; score the fifth (MAE, RMSE, $R^2$)
+  \State for the MLP (seed 42), 20\% of the fold's training rows decide when to stop
+\EndFor
+\State Report mean $\pm$ standard deviation; chosen $\gets$ model with the lowest MAE
+\If{chosen $\ne$ random forest}
+  \Stop \Comment{Sections 8--9 analyse the forest}
+\EndIf
+
+\Step{Step 7: Final test [Sections 8.1 and 8.2]}
+\State Refit the chosen model on all TRAIN rows and score it once on TEST \Comment{headline}
+\State Score the other classical models on the same rows, for comparison only
+\For{each of 10 new random 80/20 splits of all rows} \Comment{robustness check, not a second test set}
+  \State refit fresh copies
+\EndFor
+\State Report mean $\pm$ SD over the 10 splits
+\If{MAE ranking is not forest $<$ linear $<$ baseline \textbf{or} baseline $R^2 \not\approx 0$}
+  \Stop{} and look for a mistake
+\EndIf
+\For{each of 2{,}000 resamples of TEST (same rows for both models)}
+  \State record MAE(linear) $-$ MAE(forest)
+\EndFor
+\State $I \gets$ middle 95\% of the recorded differences
+\If{$I > 0$}
+  \State forest is better
+\ElsIf{$I < 0$}
+  \State linear regression is better
+\Else
+  \State inseparable
+\EndIf
+\State Apply the 1 MW rule
+\State \textbf{Note:} Steps 8--10 run after the model is chosen (Step 6). They reuse TEST to describe and compare, and change no choice or setting.
+\Reason{TEST must not influence selection}
+
+\Step{Step 8: Error analysis and MLP against the forest [Sections 8.3 and 8.4]}
+\State Forest residuals on TEST, with linear regression alongside: diagnostic plots, importances, an AT-only model, MAE by AT band, the 6 largest errors, train/test/CV MAE
+\State Word each finding from the numbers, using thresholds set in the code
+\If{forest MAE on rows with RH $> 100\%$ is not worse} \Comment{claim (a)}
+  \State keeping those rows was safe
+\EndIf
+\ForAll{of the largest errors} \Comment{claim (b)}
+  \If{inputs are ordinary \textbf{and} the 5 most similar TRAIN hours produced $> 10$ MW more}
+    \State the weather does not explain it
+  \EndIf
+\EndFor
+\State Score the 5 seeded MLPs on TEST (spread only; seed 42 fixed in advance)
+\State Fit a forest on FIT only; bootstrap MLP $-$ forest; apply the 1 MW rule
+
+\Step{Step 9: Na\"ive split [Section 8.5]}
+\State Stack all 5 sheets, split at random, and count TEST rows copied into TRAIN
+\Reason{shows how data leakage inflates the score, since the model has already seen copies of TEST rows during training}
+
+\Step{Step 10: Hotter hours [Section 8.6]}
+\State Train all models, including the MLP, on the coolest 80\% of hours by AT; test on the hottest 20\%
+\If{any hot hour is in training}
+  \Stop
+\EndIf
+\State Give each model's MAE a 95\% bootstrap interval and check it against 5 MW
+\State Bootstrap the forest against linear regression and against the MLP, with the 1 MW rule
+\Reason{a random split mixes hot hours into both TRAIN and TEST, which flatters the score; holding out the hottest 20\% tests temperatures the models have never seen}
+
+\Step{Step 11: Conclusion [Section 9]}
+\State Answer all three parts (how well, forest vs linear, MLP vs forest) with intervals and 1 MW verdicts, on TEST and hotter hours
+\State State the limitation (one plant, a random split, no tuning) and the next step (nested-CV tuning, judged on hotter hours)
+\Reason{verdicts follow rules fixed in Step 1}
+\end{algorithmic}
+\vspace{3pt}\hrule height 0.8pt
+
+\end{document}

@@ -1,0 +1,11 @@
+# Yameen Munir, Syed Afnan Alam, 7CKIMCML Summative
+# Python 3.13.7 (the version the summative notebook was run on). Install with: pip install -r requirements.txt
+ipykernel==7.4.0
+matplotlib==3.11.2
+notebook==7.6.3
+numpy==2.5.4
+odfpy==1.4.1
+openpyxl==3.1.5
+pandas==3.0.6
+scikit-learn==1.9.1
+scipy==1.18.1

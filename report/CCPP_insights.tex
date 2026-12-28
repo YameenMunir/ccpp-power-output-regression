@@ -1,0 +1,135 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{graphicx,booktabs,parskip,textcomp,float}
+\usepackage[hidelinks]{hyperref}
+\title{What we learned from predicting\\ combined cycle power plant output}
+\author{Yameen Munir and Syed Afnan Alam}
+\date{7CKIMCML Machine Learning}
+
+\begin{document}
+\maketitle
+
+\section{The short answer}
+Four routine weather and condenser readings predict a plant's net hourly output
+to within about \textbf{2.4~MW} on average, on an output of roughly 420--496~MW.
+A random forest does this best. That figure holds for conditions like those
+already seen; on hotter hours than the model trained on, the error rises to
+4.3~MW.
+
+\section{The data}
+The UCI Combined Cycle Power Plant dataset has 9,568 hourly averages from one
+plant at full load (2006--2011). The inputs are ambient temperature (AT),
+exhaust vacuum (V), ambient pressure (AP) and relative humidity (RH); the target
+is net electrical output (PE). There are no missing values. We removed 41 exact
+duplicate rows, leaving 9,527.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/inputs.png}
+\caption{Distribution of output, and output against each input.}
+\end{figure}
+
+\section{Insights}
+
+\subsection{Temperature carries most of the signal}
+Output falls almost in a straight line as temperature rises ($r=-0.95$). A linear
+model using temperature \emph{alone} reaches $R^2=0.90$ with a 4.28~MW error.
+Temperature also takes 90\% of the random forest's feature importance. Read that
+share with care: temperature and vacuum are correlated ($r=0.84$), so vacuum
+(6\%) can look less important than it is.
+
+\subsection{The relationship is not purely linear}
+\begin{table}[H]
+\centering
+\begin{tabular}{lrrr}
+\toprule
+Model (test set, 1,906 hours) & MAE (MW) & RMSE (MW) & $R^2$ \\
+\midrule
+Always predict the mean & 14.97 & 17.14 & 0.000 \\
+Linear regression & 3.62 & 4.59 & 0.928 \\
+Ridge regression & 3.62 & 4.59 & 0.928 \\
+Neural network (MLP) & 2.94 & 3.96 & 0.947 \\
+\textbf{Random forest} & \textbf{2.41} & \textbf{3.44} & \textbf{0.960} \\
+\bottomrule
+\end{tabular}
+\caption{MAE is the average size of an error; lower is better.}
+\end{table}
+
+The forest beats linear regression by 1.21~MW (95\% interval 1.10 to 1.32),
+above the 1~MW we had set in advance as worth having. Its errors are under 5~MW
+for 90\% of hours, against 74\% for linear regression. The gain is largest above
+30~\textdegree C, where linear regression errs by 4.76~MW and the forest by 2.15~MW.
+Ridge changes nothing: with four inputs and thousands of rows there is little
+overfitting for its penalty to remove.
+
+\subsection{A more complex model did not help}
+The neural network was 0.53~MW worse than the forest (95\% interval 0.45 to
+0.60). This held across five random seeds. The network was not tuned, so this is
+a statement about this design, not about neural networks in general.
+
+\subsection{The result is stable}
+Cross-validation gave $2.45\pm0.06$~MW and ten repeated random splits gave
+$2.40\pm0.03$~MW, both close to the 2.41~MW on the locked test set. The score
+does not depend on a lucky split.
+
+\subsection{Hotter weather is the real weakness}
+We trained on the coolest 80\% of hours and tested on the hottest 20\%.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lrr}
+\toprule
+Model (1,905 hotter hours) & MAE (MW) & 95\% interval \\
+\midrule
+Linear regression & 5.02 & 4.85 to 5.19 \\
+Neural network & 4.66 & 4.51 to 4.81 \\
+\textbf{Random forest} & \textbf{4.27} & 4.13 to 4.40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The forest still meets our 5~MW target, but its error is 1.8 times higher, and
+its lead over linear regression shrinks to 0.75~MW, below the 1~MW bar. An
+ordinary random split therefore flatters the model for a hotter year.
+
+\subsection{The biggest errors are not explained by the weather}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/errors.png}
+\caption{Random forest errors on the test set.}
+\end{figure}
+
+All six of the largest errors are over-predictions, by 16 to 42~MW. For five of
+them the weather readings were ordinary, and similar hours in the training data
+produced much more. Something outside these four inputs may be involved, such as
+a fault, an outage, a sensor error or an unmeasured variable. The data cannot
+tell us which.
+
+\subsection{How the data is split matters enormously}
+The original file holds five shuffled copies of the same rows. Stacking them and
+splitting at random puts a copy of every test row in training, and the forest's
+error appears to drop from 2.41 to \textbf{0.14~MW}. That number is memorisation,
+not skill. We used one sheet only.
+
+\section{What this means in practice}
+\begin{itemize}
+\item Use the random forest for hours similar to those in the data.
+\item Expect roughly twice the error in unusually hot conditions, and check the
+model again before relying on it there.
+\item A large shortfall against the prediction may be worth investigating, though
+it does not by itself show a fault.
+\end{itemize}
+
+\section{Limits and next step}
+This is one plant, at full load only. The data has no timestamps, so we could not
+test on a later period, and neighbouring hours may sit in both training and test.
+No model was tuned. The next step is to tune with nested cross-validation and to
+judge the models on the hotter-hours test.
+
+\section*{Data source}
+T\"ufekci, P. and Kaya, H. (2014). \emph{Combined Cycle Power Plant} [dataset].
+UCI Machine Learning Repository.
+\url{https://doi.org/10.24432/C5002N}. Licence: CC BY 4.0.
+\end{document}
